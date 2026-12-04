@@ -11,7 +11,6 @@ import (
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
 	"github.com/QuantumNous/new-api/setting/system_setting"
 	"github.com/gin-gonic/gin"
-	"github.com/tidwall/gjson"
 	"github.com/tidwall/sjson"
 )
 
@@ -95,9 +94,10 @@ func IsOwnProxyURL(u, taskID string) bool {
 }
 
 // PublicVideoResult rewrites a stored upstream task payload before it is shown
-// to the caller: the public task id and the requested model replace upstream
-// values, every upstream result URL is removed, and metadata.url is set to this
-// service's content proxy only once the task has succeeded.
+// to the caller: the public task id and the requested model name replace
+// upstream values so the caller never sees internal ids or upstream model names.
+// Result URLs are kept as-is so the caller downloads directly from the upstream
+// CDN without traffic passing through this server.
 func PublicVideoResult(data []byte, task *model.Task) ([]byte, error) {
 	var err error
 	if data, err = sjson.SetBytes(data, "id", task.TaskID); err != nil {
@@ -112,30 +112,6 @@ func PublicVideoResult(data []byte, task *model.Task) ([]byte, error) {
 	if originModel := task.Properties.OriginModelName; originModel != "" {
 		if data, err = sjson.SetBytes(data, "model", originModel); err != nil {
 			return nil, fmt.Errorf("set model failed: %w", err)
-		}
-	}
-
-	for _, path := range []string{"metadata.url", "video_url", "image_url", "url", "data.url"} {
-		if gjson.GetBytes(data, path).Exists() {
-			if data, err = sjson.DeleteBytes(data, path); err != nil {
-				return nil, fmt.Errorf("remove %s failed: %w", path, err)
-			}
-		}
-	}
-	if items := gjson.GetBytes(data, "data"); items.IsArray() {
-		for i := range items.Array() {
-			path := fmt.Sprintf("data.%d.url", i)
-			if gjson.GetBytes(data, path).Exists() {
-				if data, err = sjson.DeleteBytes(data, path); err != nil {
-					return nil, fmt.Errorf("remove %s failed: %w", path, err)
-				}
-			}
-		}
-	}
-
-	if task.Status == model.TaskStatusSuccess {
-		if data, err = sjson.SetBytes(data, "metadata.url", BuildProxyURL(task.TaskID)); err != nil {
-			return nil, fmt.Errorf("set metadata.url failed: %w", err)
 		}
 	}
 	return data, nil

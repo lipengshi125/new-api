@@ -246,6 +246,21 @@ func (a *TaskAdaptor) ConvertToOpenAIVideo(task *model.Task) ([]byte, error) {
 		return nil, err
 	}
 
+	// Fill metadata.url with the real upstream result URL so the caller can
+	// download directly from the CDN. Only set it once the task has succeeded
+	// and only when not already present in the payload.
+	if task.Status == model.TaskStatusSuccess {
+		if gjson.GetBytes(data, "metadata.url").String() == "" {
+			if u := ResultURL(task); u != "" {
+				if data, err = sjson.SetBytes(data, "metadata.url", u); err != nil {
+					return nil, errors.Wrap(err, "set metadata.url failed")
+				}
+			}
+		}
+	} else {
+		data, _ = sjson.DeleteBytes(data, "metadata.url")
+	}
+
 	if task.Status == model.TaskStatusFailure && !gjson.GetBytes(data, "error").Exists() {
 		failure := dto.OpenAIVideoError{Message: task.FailReason, Code: "task_failed"}
 		if data, err = sjson.SetBytes(data, "error", failure); err != nil {
