@@ -211,7 +211,29 @@ func VideoProxy(c *gin.Context) {
 		return
 	}
 
+	// Forward upstream headers. CORS headers must appear at most once: the
+	// router-wide CORS middleware already sets them, and the upstream (e.g.
+	// COS) sends its own copy, so forwarding with Add would produce duplicates
+	// and make browsers reject cross-origin fetch(). Keep the value already
+	// present and only fill in CORS headers the upstream has and we lack.
+	corsHeaders := map[string]bool{
+		"Access-Control-Allow-Origin":      true,
+		"Access-Control-Allow-Credentials": true,
+		"Access-Control-Allow-Methods":     true,
+		"Access-Control-Allow-Headers":     true,
+		"Access-Control-Expose-Headers":    true,
+		"Access-Control-Max-Age":           true,
+	}
 	for key, values := range resp.Header {
+		if len(values) == 0 {
+			continue
+		}
+		if corsHeaders[http.CanonicalHeaderKey(key)] {
+			if c.Writer.Header().Get(key) == "" {
+				c.Writer.Header().Set(key, values[0])
+			}
+			continue
+		}
 		for _, value := range values {
 			c.Writer.Header().Add(key, value)
 		}

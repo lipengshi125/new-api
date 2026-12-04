@@ -242,9 +242,15 @@ func Relay(c *gin.Context, relayFormat types.RelayFormat) {
 		logger.LogInfo(c, retryLogStr)
 	}
 	if newAPIError != nil {
-		gopool.Go(func() {
-			perfmetrics.RecordRelaySample(relayInfo, false, 0)
-		})
+		// Skip recording user quota errors: these are client-side budget
+		// issues, not model/channel reliability signals.
+		errorCode := newAPIError.GetErrorCode()
+		if errorCode != types.ErrorCodeInsufficientUserQuota &&
+			errorCode != types.ErrorCodePreConsumeTokenQuotaFailed {
+			gopool.Go(func() {
+				perfmetrics.RecordRelaySample(relayInfo, false, 0)
+			})
+		}
 	}
 }
 
