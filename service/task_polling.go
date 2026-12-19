@@ -123,19 +123,24 @@ func RunTaskPollingOnce(ctx context.Context, report func(processed, total int)) 
 	}
 
 	totalPlatforms := len(platformTask)
-	processedPlatforms := 0
+	var (
+		mu                 sync.Mutex
+		processedPlatforms int
+		wg                 sync.WaitGroup
+	)
 	for platform, tasks := range platformTask {
 		if ctx.Err() != nil {
 			break
 		}
-		if report != nil {
-			report(processedPlatforms, totalPlatforms)
-		}
-		processedPlatforms++
 		if len(tasks) == 0 {
+			mu.Lock()
+			processedPlatforms++
+			if report != nil {
+				report(processedPlatforms, totalPlatforms)
+			}
+			mu.Unlock()
 			continue
 		}
-		summary.PlatformsScanned++
 		taskChannelM := make(map[int][]string)
 		taskM := make(map[string]*model.Task)
 		nullTaskIds := make([]int64, 0)
@@ -150,7 +155,9 @@ func RunTaskPollingOnce(ctx context.Context, report func(processed, total int)) 
 			taskChannelM[task.ChannelId] = append(taskChannelM[task.ChannelId], upstreamID)
 		}
 		if len(nullTaskIds) > 0 {
+			mu.Lock()
 			summary.NullTasksFailed += len(nullTaskIds)
+			mu.Unlock()
 			err := model.TaskBulkUpdateByID(nullTaskIds, map[string]any{
 				"status":   "FAILURE",
 				"progress": "100%",
@@ -162,11 +169,31 @@ func RunTaskPollingOnce(ctx context.Context, report func(processed, total int)) 
 			}
 		}
 		if len(taskChannelM) == 0 {
+			mu.Lock()
+			processedPlatforms++
+			if report != nil {
+				report(processedPlatforms, totalPlatforms)
+			}
+			mu.Unlock()
 			continue
 		}
+		mu.Lock()
+		summary.PlatformsScanned++
+		mu.Unlock()
 
-		DispatchPlatformUpdate(ctx, platform, taskChannelM, taskM)
+		wg.Add(1)
+		gopool.Go(func() {
+			defer wg.Done()
+			DispatchPlatformUpdate(ctx, platform, taskChannelM, taskM)
+			mu.Lock()
+			processedPlatforms++
+			if report != nil {
+				report(processedPlatforms, totalPlatforms)
+			}
+			mu.Unlock()
+		})
 	}
+	wg.Wait()
 	if report != nil && ctx.Err() == nil {
 		report(totalPlatforms, totalPlatforms)
 	}

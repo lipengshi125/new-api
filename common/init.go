@@ -165,7 +165,7 @@ func initConstantEnv() {
 	// 任务轮询时查询的最大数量
 	constant.TaskQueryLimit = GetEnvOrDefault("TASK_QUERY_LIMIT", 1000)
 	// 异步任务超时时间（分钟），超过此时间未完成的任务将被标记为失败并退款。0 表示禁用。
-	constant.TaskTimeoutMinutes = GetEnvOrDefault("TASK_TIMEOUT_MINUTES", 1440)
+	constant.TaskTimeoutMinutes = GetEnvOrDefault("TASK_TIMEOUT_MINUTES", 360)
 	// 异步任务轮询间隔（秒）。每轮会逐个向上游查询所有未完成任务，调小可降低
 	// 下游拿到结果的延迟，但会成比例放大上游请求量与被限流的概率。
 	constant.TaskPollingIntervalSeconds = GetEnvOrDefault("TASK_POLLING_INTERVAL", defaultTaskPollingIntervalSeconds)
