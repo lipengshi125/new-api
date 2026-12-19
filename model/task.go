@@ -72,6 +72,11 @@ type Task struct {
 	// 禁止返回给用户，内部可能包含key等隐私信息
 	PrivateData TaskPrivateData `json:"-" gorm:"column:private_data;type:json"`
 	Data        json.RawMessage `json:"data" gorm:"type:json"`
+
+	// 退避轮询字段：记录上次向上游查询的时间和当前退避间隔（秒）。
+	// 旧数据两字段均为 0，首轮 pass 时会被视为「已到期，立即查」。
+	LastPolledAt    int64 `json:"last_polled_at,omitempty" gorm:"bigint;default:0"`
+	PollBackoffSecs int   `json:"poll_backoff_secs,omitempty" gorm:"default:0"`
 }
 
 func (t *Task) SetData(data any) {
@@ -465,6 +470,60 @@ func (t *Task) UpdateWithStatus(fromStatus TaskStatus) (bool, error) {
 		return false, result.Error
 	}
 	return result.RowsAffected > 0, nil
+}
+
+const (
+	// pollBackoffBase 是退避轮询的初始间隔（秒）。
+	pollBackoffBase = 2
+	// pollBackoffMultiplier 是每次查询无变化后的退避乘数。
+	pollBackoffMultiplier = 1.5
+	// pollBackoffMax 是退避轮询的最大间隔（秒）。
+	pollBackoffMax = 60
+	// pollImmediateWindow 是提交后强制不退避的时间窗口（秒）。
+	// 窗口内每次 pass 都查，确保图片（30-90s）和视频（90s 前）都能及时感知完成。
+	pollImmediateWindow = 60
+)
+
+// PollDue 判断当前时间是否已到该任务的下次查询时间。
+// 提交后 pollImmediateWindow 秒内始终返回 true（免退避窗口）。
+func (t *Task) PollDue(now int64) bool {
+	if now-t.SubmitTime < pollImmediateWindow {
+		return true
+	}
+	interval := int64(t.PollBackoffSecs)
+	if interval <= 0 {
+		interval = pollBackoffBase
+	}
+	return now-t.LastPolledAt >= interval
+}
+
+// AdvanceBackoff 在一次查询完成后更新退避状态。
+// changed 为 true 表示本次查询发现 status 或 progress 有变化，间隔重置为基础值；
+// 否则按乘数翻倍，封顶 pollBackoffMax。
+// 同时更新 LastPolledAt = now。
+func (t *Task) AdvanceBackoff(now int64, changed bool) {
+	t.LastPolledAt = now
+	if changed {
+		t.PollBackoffSecs = pollBackoffBase
+		return
+	}
+	next := int(float64(t.PollBackoffSecs) * pollBackoffMultiplier)
+	if next < pollBackoffBase {
+		next = pollBackoffBase
+	}
+	if next > pollBackoffMax {
+		next = pollBackoffMax
+	}
+	t.PollBackoffSecs = next
+}
+
+// UpdatePollBackoff 仅更新退避相关字段，不触及业务状态。
+// 用于中间态任务在本轮被跳过或查询后无状态变化时落库。
+func (t *Task) UpdatePollBackoff() error {
+	return DB.Model(t).Updates(map[string]any{
+		"last_polled_at":    t.LastPolledAt,
+		"poll_backoff_secs": t.PollBackoffSecs,
+	}).Error
 }
 
 // TaskBulkUpdate performs an unconditional bulk UPDATE by upstream task_id strings.

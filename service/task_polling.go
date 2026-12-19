@@ -436,28 +436,35 @@ func updateVideoTasks(ctx context.Context, platform constant.TaskPlatform, chann
 	info.ApiKey = cacheGetChannel.Key
 	adaptor.Init(info)
 	disablePollingSleep := cacheGetChannel.GetOtherSettings().DisableTaskPollingSleep
+	now := time.Now().Unix()
+	needSleep := false
 	for i, taskId := range taskIds {
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
-		if err := updateVideoSingleTask(ctx, adaptor, cacheGetChannel, taskId, taskM); err != nil {
-			logger.LogError(ctx, fmt.Sprintf("Failed to update video task %s: %s", taskId, err.Error()))
-		}
-		if disablePollingSleep || i == len(taskIds)-1 {
+		task := taskM[taskId]
+		if task != nil && !task.PollDue(now) {
+			// 未到退避时间，本轮跳过
+			logger.LogDebug(ctx, "task %s backoff skip (next in %ds)", taskId, task.PollBackoffSecs)
 			continue
 		}
-
-		// sleep 200ms between tasks for this channel only.
-		select {
-		case <-ctx.Done():
-			return ctx.Err()
-		case <-time.After(200 * time.Millisecond):
+		if needSleep && !disablePollingSleep {
+			// sleep 200ms between tasks for this channel only.
+			select {
+			case <-ctx.Done():
+				return ctx.Err()
+			case <-time.After(200 * time.Millisecond):
+			}
 		}
+		if err := updateVideoSingleTask(ctx, adaptor, cacheGetChannel, taskId, taskM, now); err != nil {
+			logger.LogError(ctx, fmt.Sprintf("Failed to update video task %s: %s", taskId, err.Error()))
+		}
+		needSleep = i < len(taskIds)-1
 	}
 	return nil
 }
 
-func updateVideoSingleTask(ctx context.Context, adaptor TaskPollingAdaptor, ch *model.Channel, taskId string, taskM map[string]*model.Task) error {
+func updateVideoSingleTask(ctx context.Context, adaptor TaskPollingAdaptor, ch *model.Channel, taskId string, taskM map[string]*model.Task, now int64) error {
 	if ctx.Err() != nil {
 		return ctx.Err()
 	}
@@ -522,7 +529,6 @@ func updateVideoSingleTask(ctx context.Context, adaptor TaskPollingAdaptor, ch *
 
 	logger.LogDebug(ctx, "updateVideoSingleTask taskResult: %+v", taskResult)
 
-	now := time.Now().Unix()
 	if taskResult.Status == "" {
 		//taskResult = relaycommon.FailTaskInfo("upstream returned empty status")
 		errorResult := &dto.GeneralErrorResponse{}
@@ -630,6 +636,16 @@ func updateVideoSingleTask(ctx context.Context, adaptor TaskPollingAdaptor, ch *
 	}
 	if wonTerminal {
 		perfmetrics.RecordTaskSample(task, task.Status == model.TaskStatusSuccess)
+	}
+
+	// 更新退避字段：终态任务已退出轮询集合，只更新中间态。
+	// changed 为 true 时间隔重置为基础值，否则按乘数退避。
+	if !isDone {
+		changed := !snap.Equal(task.Snapshot())
+		task.AdvanceBackoff(now, changed)
+		if err := task.UpdatePollBackoff(); err != nil {
+			logger.LogError(ctx, fmt.Sprintf("UpdatePollBackoff failed for task %s: %s", task.TaskID, err.Error()))
+		}
 	}
 
 	return nil

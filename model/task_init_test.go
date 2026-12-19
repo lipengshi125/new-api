@@ -2,6 +2,7 @@ package model
 
 import (
 	"testing"
+	"time"
 
 	"github.com/QuantumNous/new-api/constant"
 	commonRelay "github.com/QuantumNous/new-api/relay/common"
@@ -67,4 +68,14 @@ func TestNewlySubmittedTaskIsPolled(t *testing.T) {
 	require.Len(t, pending, 1)
 	assert.Equal(t, task.TaskID, pending[0].TaskID)
 	assert.Equal(t, TaskStatus(TaskStatusSubmitted), pending[0].Status)
+}
+
+// 新任务的退避字段初始为 0，首个轮询周期必然被视为到期，立即查询。
+func TestInitTaskBackoffFieldsStartAtZero(t *testing.T) {
+	task := InitTask(constant.TaskPlatformImage, newSubmittedTaskRelayInfo())
+	require.NotNil(t, task)
+
+	assert.Zero(t, task.LastPolledAt)
+	assert.Zero(t, task.PollBackoffSecs)
+	assert.True(t, task.PollDue(time.Now().Unix()))
 }

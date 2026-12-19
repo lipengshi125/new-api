@@ -331,3 +331,75 @@ func TestUpdateVideoTasksMixedChannelSleepSettings(t *testing.T) {
 	require.ErrorIs(t, err, context.DeadlineExceeded)
 	assert.ElementsMatch(t, []string{"upstream_sleepy_1", "upstream_fast_1", "upstream_fast_2"}, adaptor.fetchedTaskIDs())
 }
+
+// 退避未到期的任务在本轮被跳过，不向上游发请求。
+func TestUpdateVideoTasksSkipsTaskInBackoff(t *testing.T) {
+	truncate(t)
+
+	const channelID = 401
+	seedTaskPollingChannel(t, channelID, true)
+	dueTask := seedPollingTask(t, channelID, "task_public_due", "upstream_due")
+	backoffTask := seedPollingTask(t, channelID, "task_public_backoff", "upstream_backoff")
+	// 未到免退避窗口（提交时间设为很久以前），且上次查询就在刚才，
+	// 退避间隔已拉满，本轮必然未到期。
+	backoffTask.SubmitTime = time.Now().Unix() - 3600
+	backoffTask.LastPolledAt = time.Now().Unix()
+	backoffTask.PollBackoffSecs = 60
+	require.NoError(t, model.DB.Save(backoffTask).Error)
+
+	adaptor := &taskPollingFetchAdaptor{}
+	previousFactory := GetTaskAdaptorFunc
+	GetTaskAdaptorFunc = func(constant.TaskPlatform) TaskPollingAdaptor { return adaptor }
+	t.Cleanup(func() { GetTaskAdaptorFunc = previousFactory })
+
+	ctx, cancel := context.WithTimeout(context.Background(), 500*time.Millisecond)
+	defer cancel()
+
+	err := UpdateVideoTasks(ctx, constant.TaskPlatform("kling"), map[int][]string{
+		channelID: {
+			backoffTask.GetUpstreamTaskID(),
+			dueTask.GetUpstreamTaskID(),
+		},
+	}, map[string]*model.Task{
+		backoffTask.GetUpstreamTaskID(): backoffTask,
+		dueTask.GetUpstreamTaskID():    dueTask,
+	})
+
+	require.NoError(t, err)
+	assert.Equal(t, []string{dueTask.GetUpstreamTaskID()}, adaptor.fetchedTaskIDs())
+}
+
+// 中间态任务查询完成后退避间隔翻倍，并在 progress 变化时重置。
+func TestBackoffAdvancesAndResets(t *testing.T) {
+	now := time.Now().Unix()
+
+	t.Run("no change doubles backoff capped at max", func(t *testing.T) {
+		task := &model.Task{SubmitTime: now - 7200, LastPolledAt: now - 120, PollBackoffSecs: 0}
+		task.AdvanceBackoff(now, false)
+		assert.Equal(t, 2, task.PollBackoffSecs)
+		task.AdvanceBackoff(now, false)
+		assert.Equal(t, 3, task.PollBackoffSecs)
+		task.PollBackoffSecs = 50
+		task.AdvanceBackoff(now, false)
+		assert.Equal(t, 60, task.PollBackoffSecs)
+		assert.Equal(t, now, task.LastPolledAt)
+	})
+
+	t.Run("change resets backoff to base", func(t *testing.T) {
+		task := &model.Task{SubmitTime: now - 7200, LastPolledAt: now - 120, PollBackoffSecs: 60}
+		task.AdvanceBackoff(now, true)
+		assert.Equal(t, 2, task.PollBackoffSecs)
+	})
+
+	t.Run("within immediate window always due", func(t *testing.T) {
+		task := &model.Task{SubmitTime: now - 10, LastPolledAt: now, PollBackoffSecs: 60}
+		assert.True(t, task.PollDue(now))
+	})
+
+	t.Run("outside window respects backoff interval", func(t *testing.T) {
+		task := &model.Task{SubmitTime: now - 7200, LastPolledAt: now - 59, PollBackoffSecs: 60}
+		assert.False(t, task.PollDue(now))
+		task.LastPolledAt = now - 60
+		assert.True(t, task.PollDue(now))
+	})
+}
