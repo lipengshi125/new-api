@@ -36,6 +36,7 @@ For commercial licensing, please contact support@quantumnous.com
 //   video_seconds("videos")
 // Supported multiplier factors (joined with " * "):
 //   (param("x") == "v" ? r : 1)
+//   (item_count("videos") > 0 ? r : 1)             → whole expression × r
 // ----------------------------------------------------------------------------
 
 export type TaskSecondsSource =
@@ -46,6 +47,15 @@ export type TaskSecondsSource =
 export type TaskParamMultiplier = {
   name: string
   value: string
+  ratio: number
+}
+
+/**
+ * 「路径有元素时」生效的倍率：(item_count("videos") > 0 ? 1.2 : 1)。
+ * 与参数倍率不同，它不看参数值，只看该路径是否有非空元素，命中时整条表达式 × ratio。
+ */
+export type TaskItemMultiplier = {
+  path: string
   ratio: number
 }
 
@@ -65,6 +75,8 @@ export type TaskExprPricing = {
   /** Per-item charges from item_count/video_count: path -> price in USD. */
   itemCharges: Record<string, number>
   multipliers: TaskParamMultiplier[]
+  /** Multipliers applied to the whole expression when a path has items. */
+  itemMultipliers: TaskItemMultiplier[]
 }
 
 const TOKEN_VAR_RE = /\b(p|c|len|cr|cc|cc1h|img|img_o|ai|ao)\b/
@@ -312,6 +324,21 @@ function parseMultiplierFactor(factor: string): TaskParamMultiplier | null {
 }
 
 /**
+ * 识别「路径有元素时」生效的倍率因子：
+ * (item_count("videos") > 0 ? 1.2 : 1) 或 (video_count("videos") >= 1 ? 1.2 : 1)。
+ * 只认这两种等价写法；其他比较（如 > 1）不识别，整条表达式改由计费说明展示。
+ */
+function parseItemPresenceFactor(factor: string): TaskItemMultiplier | null {
+  const m = unwrap(factor).match(
+    new RegExp(
+      `^(?:item_count|video_count)\\(\\s*${STR}\\s*\\)\\s*(?:>\\s*0|>=\\s*1)\\s*\\?\\s*${NUM}\\s*:\\s*1$`
+    )
+  )
+  if (!m) return null
+  return { path: m[1], ratio: Number(m[2]) }
+}
+
+/**
  * 拆出 tier 内的 "K * (cond ? r : 1) * (cond ? r : 1) [+ 常数]" 形式：
  * 一个系数、任意多个参数条件倍率、可选常数项。倍率可以链式写多个
  * （例如同时列出 1k / 2k / 4k 三档），系数不要求写在最前面。
@@ -370,10 +397,16 @@ export function parseTaskExprPricing(
   const multipliers: TaskParamMultiplier[] = [
     ...(parsedBase.inlineMultipliers ?? []),
   ]
+  const itemMultipliers: TaskItemMultiplier[] = []
   for (const factor of rest) {
     const multiplier = parseMultiplierFactor(factor)
-    if (!multiplier) return null
-    multipliers.push(multiplier)
+    if (multiplier) {
+      multipliers.push(multiplier)
+      continue
+    }
+    const itemMultiplier = parseItemPresenceFactor(factor)
+    if (!itemMultiplier) return null
+    itemMultipliers.push(itemMultiplier)
   }
 
   // tier(...) 之外的加法项：按个数加价或固定常数
@@ -401,6 +434,7 @@ export function parseTaskExprPricing(
     secondsSources: parsedBase.secondsSources,
     itemCharges,
     multipliers,
+    itemMultipliers,
   }
 }
 

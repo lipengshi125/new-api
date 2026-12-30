@@ -480,8 +480,8 @@ const (
 	// pollBackoffMax 是退避轮询的最大间隔（秒）。
 	pollBackoffMax = 60
 	// pollImmediateWindow 是提交后强制不退避的时间窗口（秒）。
-	// 窗口内每次 pass 都查，确保图片（30-90s）和视频（90s 前）都能及时感知完成。
-	pollImmediateWindow = 60
+	// 窗口内每次 pass 都查，确保图片（30-90s 出结果）能在最快完成时间点内被感知。
+	pollImmediateWindow = 30
 )
 
 // PollDue 判断当前时间是否已到该任务的下次查询时间。

@@ -251,7 +251,7 @@ function BillingBreakdown(props: {
       const value = m.count
         ? t('{{count}} items', { count: m.count })
         : t('Not provided')
-      rows.push({ label: m.name, value: `${value} +$${m.charge_usd}` })
+      rows.push({ label: m.name, value: `${value} +${m.charge_usd}` })
     }
   } else if (isTieredExpr) {
     rows.push({
@@ -332,7 +332,7 @@ function BillingBreakdown(props: {
     }
     const effect =
       hit.charge_usd != null && hit.charge_usd > 0
-        ? `+$${hit.charge_usd}`
+        ? `+${hit.charge_usd}`
         : `×${hit.ratio ?? 1}`
     rows.push({ label: hit.name, value: `${value} ${effect}` })
   }

@@ -1269,7 +1269,7 @@ function CustomRatiosSection(props: {
                     {row.paramValue}
                   </td>
                   <td className='text-foreground px-3 py-2.5 font-mono font-semibold'>
-                    {group.charge ? `+$${row.ratio}` : `×${row.ratio}`}
+                    {group.charge ? `+${row.ratio}` : `×${row.ratio}`}
                   </td>
                   <td className='text-muted-foreground px-3 py-2.5 wrap-break-word'>
                     {row.note || '-'}

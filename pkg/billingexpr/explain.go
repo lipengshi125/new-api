@@ -22,6 +22,8 @@ type ParamMultiplier struct {
 // (param("x") == "v" ? 1.75 : 1) 的条件倍率——不论它写在 tier() 外面还是
 // tier() 的价格参数里（tier("base", K * (...) + ...)），并按本次请求求值，
 // 返回每个参数实际生效的倍率（同一参数的多个因子相乘）。
+// 同样识别「路径有元素时」的条件倍率 (item_count("videos") > 0 ? 1.2 : 1)：
+// 这类因子按路径单独成项，Count 为该路径的非空元素个数。
 // 未命中的参数记为 ×1，使"参数值 → 倍率"在日志中完整可见。
 // 仅用于展示：求值失败的因子会被忽略，不影响计费结果。
 func ExplainParamMultipliers(exprStr string, request RequestInput) []ParamMultiplier {
@@ -43,13 +45,22 @@ func ExplainParamMultipliers(exprStr string, request RequestInput) []ParamMultip
 		return false
 	})
 
-	var order []string
-	ratios := make(map[string]float64)
+	// 同一路径的 param 条件倍率和「有元素时」倍率是两种不同的展示项，
+	// 分别累计，避免同一路径既按参数值又按个数展示时相互覆盖。
+	type multiplierKey struct {
+		name   string
+		byItem bool
+	}
+	var order []multiplierKey
+	ratios := make(map[multiplierKey]float64)
 	for _, cond := range conditionals {
-		// 只认 (param(...) == 值 ? 倍率 : 1) 这种请求倍率写法，
-		// 避免把 tier 的条件分支当成倍率。
-		name := firstParamPath(cond.Cond)
-		if name == "" {
+		// 只认 (param(...) == 值 ? 倍率 : 1) 和 (item_count(...) > 0 ? 倍率 : 1)
+		// 这两种请求倍率写法，避免把 tier 的条件分支当成倍率。
+		key := multiplierKey{name: firstParamPath(cond.Cond)}
+		if key.name == "" {
+			key = multiplierKey{name: itemPresencePath(cond.Cond), byItem: true}
+		}
+		if key.name == "" {
 			continue
 		}
 		if _, ok := numberLiteral(cond.Exp1); !ok {
@@ -71,18 +82,21 @@ func ExplainParamMultipliers(exprStr string, request RequestInput) []ParamMultip
 		if !ok {
 			continue
 		}
-		if _, seen := ratios[name]; !seen {
-			order = append(order, name)
-			ratios[name] = 1
+		if _, seen := ratios[key]; !seen {
+			order = append(order, key)
+			ratios[key] = 1
 		}
-		ratios[name] *= ratio
+		ratios[key] *= ratio
 	}
 
 	result := make([]ParamMultiplier, 0, len(order))
-	for _, name := range order {
-		item := ParamMultiplier{Name: name, Ratio: ratios[name]}
-		value := gjson.GetBytes(request.Body, name)
-		if value.IsArray() {
+	for _, key := range order {
+		item := ParamMultiplier{Name: key.name, Ratio: ratios[key]}
+		if key.byItem {
+			// 条件按「非空元素个数 > 0」判定，个数也按同一口径统计，
+			// 否则 [""] 这类数组会显示成"1 个 ×1"。
+			item.Count = int(requestItemCount(request.Body, key.name))
+		} else if value := gjson.GetBytes(request.Body, key.name); value.IsArray() {
 			item.Count = len(value.Array())
 		} else if value.Exists() {
 			item.Value = value.String()
@@ -273,6 +287,42 @@ func firstParamPath(node ast.Node) string {
 		return false
 	})
 	return path
+}
+
+// itemPresencePath 返回 (item_count("path") > 0) / (video_count("path") >= 1)
+// 条件里的字面量路径，表示「该路径有元素时」生效的倍率；形状不匹配返回 ""。
+// 只认这两种等价写法，其余比较（如 > 1）不作为展示项。
+func itemPresencePath(node ast.Node) string {
+	bin, ok := node.(*ast.BinaryNode)
+	if !ok {
+		return ""
+	}
+	var threshold float64
+	switch bin.Operator {
+	case ">":
+		threshold = 0
+	case ">=":
+		threshold = 1
+	default:
+		return ""
+	}
+	limit, literal := numberLiteral(bin.Right)
+	if !literal || limit != threshold {
+		return ""
+	}
+	call, ok := bin.Left.(*ast.CallNode)
+	if !ok || len(call.Arguments) != 1 {
+		return ""
+	}
+	callee, ok := call.Callee.(*ast.IdentifierNode)
+	if !ok || (callee.Value != "item_count" && callee.Value != "video_count") {
+		return ""
+	}
+	arg, ok := call.Arguments[0].(*ast.StringNode)
+	if !ok {
+		return ""
+	}
+	return strings.TrimSpace(arg.Value)
 }
 
 func evalNode(node ast.Node, compileEnv, runtimeEnv map[string]interface{}) interface{} {

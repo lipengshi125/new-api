@@ -57,7 +57,7 @@ function MultiplierGroupsSummary(props: {
                 {row.value}
               </span>
               <span className='font-mono font-semibold text-purple-600 dark:text-purple-400'>
-                {row.charge ? '+$' : '×'}
+                {row.charge ? '+' : '×'}
                 {Number(row.ratio.toFixed(4))}
               </span>
               <span className='text-muted-foreground/80 wrap-break-word'>
@@ -112,6 +112,38 @@ export function TaskMultipliersSummary(props: {
   )
 }
 
+/** 表达式中「路径有元素时」生效的倍率（任务表达式计费模型） */
+export function TaskItemMultipliersSummary(props: {
+  pricing: TaskExprPricing
+}) {
+  const { t } = useTranslation()
+  if (props.pricing.itemMultipliers.length === 0) return null
+
+  return (
+    <div className='border-border/30 mt-1.5 space-y-1 border-t pt-1'>
+      <div className='text-muted-foreground/70 text-[9px] font-semibold tracking-wide uppercase'>
+        {t('Multipliers when items are present')}
+      </div>
+      {props.pricing.itemMultipliers.map((multiplier) => (
+        <div
+          key={multiplier.path}
+          className='grid grid-cols-[auto_auto_minmax(0,1fr)] items-baseline gap-x-1.5 pl-2 text-[10px]'
+        >
+          <span className='text-muted-foreground font-mono break-all'>
+            {multiplier.path}
+          </span>
+          <span className='font-mono font-semibold text-purple-600 dark:text-purple-400'>
+            ×{Number(multiplier.ratio.toFixed(4))}
+          </span>
+        </div>
+      ))}
+      <div className='text-muted-foreground/80 pl-2 text-[9px]'>
+        {t('Applied once when the path has at least one item, not per item.')}
+      </div>
+    </div>
+  )
+}
+
 /** 表达式中的按个数加价（任务表达式计费模型） */
 export function TaskItemChargesSummary(props: {
   pricing: TaskExprPricing
@@ -135,7 +167,7 @@ export function TaskItemChargesSummary(props: {
               {path}
             </span>
             <span className='font-mono font-semibold text-blue-600 dark:text-blue-400'>
-              +${Number(usd.toFixed(4))}
+              +{Number(usd.toFixed(4))}
             </span>
           </div>
         ))}

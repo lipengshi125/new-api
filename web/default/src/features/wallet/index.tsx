@@ -134,15 +134,22 @@ export function Wallet(props: WalletProps) {
 
   // Initialize topup amount when topup info is loaded
   useEffect(() => {
-    if (topupInfo && topupAmount === 0) {
-      const minTopup = getMinTopupAmount(topupInfo)
-      setTopupAmount(minTopup)
+    if (!topupInfo || topupAmount !== 0) return
 
-      // Calculate initial payment amount with default payment type
-      const defaultPaymentType = getDefaultPaymentType(topupInfo)
-      calculatePaymentAmount(minTopup, defaultPaymentType)
+    const initialPreset = presetAmounts[0]
+    const initialAmount = initialPreset
+      ? initialPreset.value
+      : getMinTopupAmount(topupInfo)
+
+    setTopupAmount(initialAmount)
+    if (initialPreset) {
+      setSelectedPreset(initialPreset.value)
     }
-  }, [topupInfo, topupAmount, calculatePaymentAmount])
+
+    // Calculate initial payment amount with default payment type
+    const defaultPaymentType = getDefaultPaymentType(topupInfo)
+    calculatePaymentAmount(initialAmount, defaultPaymentType)
+  }, [topupInfo, presetAmounts, topupAmount, calculatePaymentAmount])
 
   // Get current payment type (selected or default)
   const getCurrentPaymentType = useCallback(() => {
@@ -154,13 +161,6 @@ export function Wallet(props: WalletProps) {
     setTopupAmount(preset.value)
     setSelectedPreset(preset.value)
     calculatePaymentAmount(preset.value, getCurrentPaymentType())
-  }
-
-  // Handle topup amount change
-  const handleTopupAmountChange = (amount: number) => {
-    setTopupAmount(amount)
-    setSelectedPreset(null)
-    calculatePaymentAmount(amount, getCurrentPaymentType())
   }
 
   // Handle payment method selection
@@ -281,7 +281,6 @@ export function Wallet(props: WalletProps) {
                   selectedPreset={selectedPreset}
                   onSelectPreset={handleSelectPreset}
                   topupAmount={topupAmount}
-                  onTopupAmountChange={handleTopupAmountChange}
                   paymentAmount={paymentAmount}
                   calculating={calculating}
                   onPaymentMethodSelect={handlePaymentMethodSelect}

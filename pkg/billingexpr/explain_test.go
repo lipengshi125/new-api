@@ -4,6 +4,7 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 func TestExplainParamMultipliers(t *testing.T) {
@@ -95,4 +96,67 @@ func TestExplainMultipliersAndChargesInsideTier(t *testing.T) {
 
 	// 没有上传图片时不产生加价项
 	assert.Empty(t, ExplainItemCharges(exprStr, RequestInput{Body: []byte(`{"resolution":"1k"}`)}))
+}
+
+// TestExplainParamMultipliersItemPresence pins that "when the path has items"
+// multipliers — (item_count("videos") > 0 ? 1.2 : 1) — reach the consume log
+// with the request's effective (non-empty) element count, so the logged ratio
+// explains the charge for reference-video / reference-image requests.
+func TestExplainParamMultipliersItemPresence(t *testing.T) {
+	const baseExpr = `tier("base", 300000 * (max(2, min(45, float(param("duration") ?? 0))))) * (param("resolution") == "720p" ? 1.75 : 1) * (item_count("videos") > 0 ? 1.2 : 1)`
+	resolution720p := ParamMultiplier{Name: "resolution", Value: "720p", Ratio: 1.75}
+
+	tests := []struct {
+		name     string
+		expr     string
+		body     string
+		expected []ParamMultiplier
+	}{
+		{
+			name:     "items present apply the ratio",
+			expr:     baseExpr,
+			body:     `{"duration":10,"resolution":"720p","videos":["https://a.mp4","https://b.mp4"]}`,
+			expected: []ParamMultiplier{resolution720p, {Name: "videos", Count: 2, Ratio: 1.2}},
+		},
+		{
+			name:     "empty array counts as absent",
+			expr:     baseExpr,
+			body:     `{"duration":10,"resolution":"720p","videos":[]}`,
+			expected: []ParamMultiplier{resolution720p, {Name: "videos", Count: 0, Ratio: 1}},
+		},
+		{
+			name:     "blank entries count as absent",
+			expr:     baseExpr,
+			body:     `{"duration":10,"resolution":"720p","videos":[""]}`,
+			expected: []ParamMultiplier{resolution720p, {Name: "videos", Count: 0, Ratio: 1}},
+		},
+		{
+			name:     "scalar url counts as one item",
+			expr:     baseExpr,
+			body:     `{"duration":10,"resolution":"720p","videos":"https://a.mp4"}`,
+			expected: []ParamMultiplier{resolution720p, {Name: "videos", Count: 1, Ratio: 1.2}},
+		},
+		{
+			name:     "video_count alias with >= 1",
+			expr:     `tier("base", 300000) * (param("resolution") == "720p" ? 1.75 : 1) * (video_count("videos") >= 1 ? 1.2 : 1)`,
+			body:     `{"resolution":"720p","videos":["https://a.mp4"]}`,
+			expected: []ParamMultiplier{resolution720p, {Name: "videos", Count: 1, Ratio: 1.2}},
+		},
+		{
+			name:     "other thresholds are not shown",
+			expr:     `tier("base", 300000) * (param("resolution") == "720p" ? 1.75 : 1) * (item_count("videos") > 1 ? 1.2 : 1)`,
+			body:     `{"resolution":"720p","videos":["https://a.mp4","https://b.mp4"]}`,
+			expected: []ParamMultiplier{resolution720p},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			_, err := CompileFromCache(tt.expr)
+			require.NoError(t, err)
+
+			got := ExplainParamMultipliers(tt.expr, RequestInput{Body: []byte(tt.body)})
+			assert.Equal(t, tt.expected, got)
+		})
+	}
 }

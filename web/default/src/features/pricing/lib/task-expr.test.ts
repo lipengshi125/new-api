@@ -18,6 +18,7 @@ describe('parseTaskExprPricing', () => {
         { kind: 'video', path: 'videos' },
       ],
       itemCharges: {},
+      itemMultipliers: [],
       multipliers: [
         { name: 'resolution', value: '720p', ratio: 1.75 },
         { name: 'resolution', value: '1080p', ratio: 3.5 },
@@ -37,6 +38,7 @@ describe('parseTaskExprPricing', () => {
         extraFixedCharge: 0,
         secondsSources: [{ kind: 'param', path: 'duration' }],
         itemCharges: {},
+        itemMultipliers: [],
         multipliers: [
           { name: 'sound', value: 'true', ratio: 1.35 },
           { name: 'resolution', value: '1080p', ratio: 2 },
@@ -83,6 +85,7 @@ describe('parseTaskExprPricing', () => {
         extraFixedCharge: 0,
         secondsSources: [],
         itemCharges: {},
+        itemMultipliers: [],
         multipliers: [
           { name: 'resolution', value: '1k', ratio: 1 },
           { name: 'resolution', value: '4k', ratio: 1.6 },
@@ -105,6 +108,7 @@ describe('parseTaskExprPricing', () => {
       extraFixedCharge: 0,
       secondsSources: [],
       itemCharges: {},
+      itemMultipliers: [],
       multipliers: [{ name: 'resolution', value: '4k', ratio: 1.6 }],
     })
     assert.deepEqual(fixed, legacy)
@@ -145,6 +149,7 @@ describe('parseTaskExprPricing', () => {
         extraFixedCharge: 0,
         secondsSources: [],
         itemCharges: { videos: 0.5 },
+        itemMultipliers: [],
         multipliers: [{ name: 'resolution', value: '4k', ratio: 1.6 }],
       }
     )
@@ -168,6 +173,7 @@ describe('parseTaskExprPricing', () => {
         extraFixedCharge: 0.2,
         secondsSources: [],
         itemCharges: { videos: 0.5 },
+        itemMultipliers: [],
         multipliers: [],
       }
     )
@@ -185,6 +191,7 @@ describe('parseTaskExprPricing', () => {
         extraFixedCharge: 0,
         secondsSources: [],
         itemCharges: { images: 0.05 },
+        itemMultipliers: [],
         multipliers: [
           { name: 'resolution', value: '1k', ratio: 1 },
           { name: 'resolution', value: '2k', ratio: 1 },
@@ -205,6 +212,7 @@ describe('parseTaskExprPricing', () => {
         extraFixedCharge: 0,
         secondsSources: [],
         itemCharges: {},
+        itemMultipliers: [],
         multipliers: [
           { name: 'resolution', value: '1k', ratio: 1 },
           { name: 'resolution', value: '4k', ratio: 1.6 },
@@ -225,6 +233,7 @@ describe('parseTaskExprPricing', () => {
         extraFixedCharge: 0,
         secondsSources: [],
         itemCharges: { images: 0.05 },
+        itemMultipliers: [],
         multipliers: [
           { name: 'resolution', value: '1k', ratio: 1 },
           { name: 'resolution', value: '2k', ratio: 2 },
@@ -245,6 +254,7 @@ describe('parseTaskExprPricing', () => {
         extraFixedCharge: 0,
         secondsSources: [],
         itemCharges: { images: 0.05 },
+        itemMultipliers: [],
         multipliers: [
           { name: 'resolution', value: '1k', ratio: 1 },
           { name: 'resolution', value: '2k', ratio: 1 },
@@ -266,6 +276,7 @@ describe('parseTaskExprPricing', () => {
         extraFixedCharge: 0,
         secondsSources: [],
         itemCharges: { images: 0.05 },
+        itemMultipliers: [],
         multipliers: [
           { name: 'resolution', value: '1k', ratio: 1 },
           { name: 'resolution', value: '2k', ratio: 1.2 },
@@ -278,6 +289,70 @@ describe('parseTaskExprPricing', () => {
     )
   })
 
+  test('whole-expression multiplier when a path has items', () => {
+    assert.deepEqual(
+      parseTaskExprPricing(
+        'tier("base", 300000 * (max(2, min(45, float(param("duration") ?? 0))))) * (param("resolution") == "480p" ? 1 : 1) * (param("resolution") == "720p" ? 1.75 : 1) * (param("resolution") == "1080p" ? 3.5 : 1) * (item_count("videos") > 0 ? 1.2 : 1)'
+      ),
+      {
+        unit: 'second',
+        unitPrice: 0.3,
+        extraBasePrice: 0,
+        extraFixedCharge: 0,
+        secondsSources: [{ kind: 'param', path: 'duration' }],
+        itemCharges: {},
+        multipliers: [
+          { name: 'resolution', value: '480p', ratio: 1 },
+          { name: 'resolution', value: '720p', ratio: 1.75 },
+          { name: 'resolution', value: '1080p', ratio: 3.5 },
+        ],
+        itemMultipliers: [{ path: 'videos', ratio: 1.2 }],
+      }
+    )
+
+    // video_count 别名与 >= 1 写法同样识别
+    assert.deepEqual(
+      parseTaskExprPricing(
+        'tier("base", fixed(0.2)) * (video_count("videos") >= 1 ? 1.5 : 1)'
+      )?.itemMultipliers,
+      [{ path: 'videos', ratio: 1.5 }]
+    )
+  })
+
+  test('item-presence multiplier after a per-item charge', () => {
+    assert.deepEqual(
+      parseTaskExprPricing(
+        'tier("base", 100000 * (param("resolution") == "1k" ? 1 : 1) * (param("resolution") == "1.5k" ? 1 : 1) * (param("resolution") == "2k" ? 2 : 1) + item_count("images") * 40000) * (item_count("images") > 0 ? 1.2 : 1)'
+      ),
+      {
+        unit: 'request',
+        unitPrice: 0,
+        extraBasePrice: 0.1,
+        extraFixedCharge: 0,
+        secondsSources: [],
+        itemCharges: { images: 0.04 },
+        multipliers: [
+          { name: 'resolution', value: '1k', ratio: 1 },
+          { name: 'resolution', value: '1.5k', ratio: 1 },
+          { name: 'resolution', value: '2k', ratio: 2 },
+        ],
+        itemMultipliers: [{ path: 'images', ratio: 1.2 }],
+      }
+    )
+  })
+
+  test('other item-count shapes are not shown as multipliers', () => {
+    assert.equal(
+      parseTaskExprPricing(
+        'tier("base", 300000) * (item_count("videos") > 1 ? 1.2 : 1)'
+      ),
+      null
+    )
+    assert.equal(
+      parseTaskExprPricing('tier("base", 300000) * item_count("videos") * 1.2'),
+      null
+    )
+  })
 })
 
 describe('groupTaskMultipliers', () => {

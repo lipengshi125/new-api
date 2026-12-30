@@ -46,6 +46,7 @@ import type { PricingModel, TokenUnit } from '../types'
 import {
   CustomRatiosSummary,
   TaskMultipliersSummary,
+  TaskItemMultipliersSummary,
   TaskItemChargesSummary,
 } from './custom-ratios-summary'
 import { ModelBillingModeBadge } from './model-billing-mode-badge'
@@ -159,6 +160,7 @@ export function usePricingColumns(
                     ` · ${t('incl. reference video')}`}
                 </div>
                 <TaskMultipliersSummary model={model} pricing={taskPricing} />
+                <TaskItemMultipliersSummary pricing={taskPricing} />
                 <TaskItemChargesSummary pricing={taskPricing} />
               </div>
             )

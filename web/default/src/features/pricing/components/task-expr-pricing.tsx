@@ -102,6 +102,12 @@ export function TaskExprPricingDetails(
   for (const group of groups) {
     formulaParts.push(t('{{name}} multiplier', { name: group.name }))
   }
+  const itemMultipliers = pricing.itemMultipliers
+  for (const multiplier of itemMultipliers) {
+    formulaParts.push(
+      t('{{path}} multiplier (when items present)', { path: multiplier.path })
+    )
+  }
   formulaParts.push(t('group ratio'))
 
   // 示例：表达式里有的秒数项各取 5 秒（参考视频 / 输出），使用倍率最高的参数值
@@ -125,8 +131,14 @@ export function TaskExprPricingDetails(
   const exampleBaseUSD = (pricing.unitPrice + additiveBase) *
     exampleSeconds *
     exampleMultiplier
+  // 「路径有元素时」的倍率写在 tier() 外面，作用于整条表达式（含按个数加价）。
+  // 示例按「该路径有元素」计算，与按个数加价共用同一个示例个数。
+  const examplePresenceMultiplier = itemMultipliers.reduce(
+    (acc, multiplier) => acc * multiplier.ratio,
+    1
+  )
   const examplePrice = formatTaskUnitPrice(
-    exampleBaseUSD + exampleItemTotal,
+    (exampleBaseUSD + exampleItemTotal) * examplePresenceMultiplier,
     1,
     props.showRechargePrice,
     props.priceRate,
@@ -159,20 +171,41 @@ export function TaskExprPricingDetails(
     ...itemChargeEntries.map(([path]) =>
       t('{{count}} {{path}}', { count: exampleItemCount, path })
     ),
+    // 只有「有元素时」倍率、没有按个数加价的路径，也要写进示例条件
+    ...itemMultipliers
+      .filter((multiplier) => !(multiplier.path in pricing.itemCharges))
+      .map((multiplier) =>
+        t('{{count}} {{path}}', {
+          count: exampleItemCount,
+          path: multiplier.path,
+        })
+      ),
   ]
   // 计算过程：单价 × 秒数 × 各参数倍率，例如 $0.05×5×2×1.35
-  const exampleSteps = [
-    unitPrice,
-    ...(pricing.unit === 'second' && exampleSecondsStep
-      ? [exampleSecondsStep]
-      : []),
-    ...exampleChoices.map((c) => formatRatio(c.ratio)),
-  ].join('×') +
+  const exampleStepsBeforePresence =
+    [
+      unitPrice,
+      ...(pricing.unit === 'second' && exampleSecondsStep
+        ? [exampleSecondsStep]
+        : []),
+      ...exampleChoices.map((c) => formatRatio(c.ratio)),
+    ].join('×') +
     (itemChargeEntries.length > 0
       ? ` + ${itemChargeEntries
-          .map(([, usd]) => `$${Number((usd * exampleItemCount).toFixed(4))}`)
+          .map(([, usd]) => `${Number((usd * exampleItemCount).toFixed(4))}`)
           .join(' + ')}`
       : '')
+  const presenceSteps = itemMultipliers
+    .map((multiplier) => formatRatio(multiplier.ratio))
+    .join(' × ')
+  let exampleSteps = exampleStepsBeforePresence
+  if (presenceSteps !== '') {
+    // 有按个数加价时先加后乘，需要括号保持运算顺序可读
+    exampleSteps =
+      itemChargeEntries.length > 0
+        ? `(${exampleStepsBeforePresence}) × ${presenceSteps}`
+        : `${exampleStepsBeforePresence} × ${presenceSteps}`
+  }
 
   const rowClass =
     'grid grid-cols-[7rem_minmax(0,1fr)] gap-3 py-1.5 text-sm sm:grid-cols-[8rem_minmax(0,1fr)]'
@@ -258,6 +291,34 @@ export function TaskExprPricingDetails(
         </div>
       )}
 
+      {itemMultipliers.length > 0 && (
+        <div>
+          <div className='text-foreground mb-2 text-sm font-semibold'>
+            {t('Multipliers when items are present')}
+          </div>
+          <div className='bg-muted/20 space-y-1 rounded-lg border px-3 py-2.5'>
+            {itemMultipliers.map((multiplier) => (
+              <div
+                key={multiplier.path}
+                className='flex justify-between items-center'
+              >
+                <span className='text-muted-foreground font-mono text-sm'>
+                  {multiplier.path}
+                </span>
+                <span className='font-mono font-semibold text-purple-600 dark:text-purple-400'>
+                  ×{formatRatio(multiplier.ratio)}
+                </span>
+              </div>
+            ))}
+          </div>
+          <p className='text-muted-foreground mt-1.5 text-xs'>
+            {t(
+              'Applied once when the path has at least one item, not per item.'
+            )}
+          </p>
+        </div>
+      )}
+
       {Object.keys(pricing.itemCharges).length > 0 && (
         <div>
           <div className='text-foreground mb-2 text-sm font-semibold'>
@@ -272,7 +333,7 @@ export function TaskExprPricingDetails(
                     {path}
                   </span>
                   <span className='font-mono font-semibold text-blue-600 dark:text-blue-400'>
-                    +${Number(usd.toFixed(4))}
+                    +{Number(usd.toFixed(4))}
                   </span>
                 </div>
               ))}
